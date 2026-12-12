@@ -1,0 +1,83 @@
+name: CI
+
+# `src/config/` and `src/cli/doc.rs` are controller-side experiments that are
+# not part of the library: they are not built, not tested and changes to them
+# alone do not trigger CI.
+on:
+  push:
+    branches: [devel, main]
+    paths-ignore: &ignored_paths
+      - 'src/config/**'
+      - 'src/cli/doc.rs'
+  pull_request:
+    paths-ignore: *ignored_paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: test (stable)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Formatting
+        run: cargo fmt --all --check
+
+      - name: Lints
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Tests
+        run: cargo test --all-targets --locked
+
+      - name: Documentation tests
+        run: cargo test --doc --locked
+
+      - name: Documentation
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --no-deps --locked
+
+  msrv:
+    name: test (MSRV 1.83)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust 1.83
+        uses: dtolnay/rust-toolchain@1.83.0
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Tests
+        run: cargo test --all-targets --locked
+
+  ansible:
+    name: module contract (real ansible-core)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Builds the example module and runs tests/ansible/playbook.yml against a
+      # real ansible-core inside a container, so no ansible is installed on the
+      # runner. The runtime is overridable; docker is always present here.
+      - name: Run the Ansible playbook in a container
+        env:
+          CONTAINER_RUNTIME: docker
+        run: tests/ansible/run.sh

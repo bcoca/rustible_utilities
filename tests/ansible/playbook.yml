@@ -1,0 +1,196 @@
+---
+# Contract tests for a module written with `ansible_utils`, run by a real
+# ansible-core against the compiled `examples/hello.rs` binary.
+#
+# Run with `make test-ansible` (podman preferred, docker accepted).
+- name: Ansible module contract
+  hosts: localhost
+  gather_facts: false
+  vars:
+    # `library/hello` sits next to this playbook in the test image.
+    module_binary: "{{ playbook_dir }}/library/hello"
+    deprecation_msg: "the 'punctuation' option is deprecated"
+
+  tasks:
+    # ---------------------------------------------------------------- results
+    - name: Plain run
+      hello:
+        name: World
+      register: plain
+
+    - name: A plain run returns the documented result
+      assert:
+        that:
+          - plain is changed
+          - plain is not failed
+          - plain.message == 'Hello, World'
+          - plain.msg == 'Hello, World'
+          - plain.failed == false
+          - plain.diff is not defined
+          - plain.warnings is not defined
+          - plain.deprecations is not defined
+
+    - name: Optional parameters and the legacy alias
+      hello:
+        name: World
+        greeting: Hi
+        repeat: 2  # alias of `times`
+      register: aliased
+
+    - name: Aliases are honoured
+      assert:
+        that:
+          - aliased.message == 'Hi, World Hi, World'
+
+    # ------------------------------------------------------------- check mode
+    - name: Check mode reports a change without making one
+      hello:
+        name: World
+      check_mode: true
+      register: checked
+
+    - name: Check mode result
+      assert:
+        that:
+          - checked is changed
+          - checked.msg == 'would greet 1 time(s)'
+
+    # ------------------------------------------------------------------- diff
+    - name: Diff payload is returned when the run asks for it
+      hello:
+        name: World
+      diff: true
+      register: diffed
+
+    - name: Diff result
+      assert:
+        that:
+          - diffed.diff.before == ''
+          - diffed.diff.after == 'Hello, World'
+
+    # -------------------------------------------------- warnings and deprecations
+    - name: An empty name produces a warning
+      hello:
+        name: ' '
+      register: warned
+
+    - name: Warning is part of the result
+      assert:
+        that:
+          - warned.warnings | length == 1
+          - warned.warnings[0] == 'greeting an empty name'
+
+    - name: A deprecated option is reported
+      hello:
+        name: World
+        punctuation: true
+      register: deprecated
+
+    - name: Deprecation is part of the result
+      assert:
+        that:
+          - deprecated.message == 'Hello, World!'
+          - deprecated.deprecations | length == 1
+          - deprecated.deprecations[0].msg == deprecation_msg
+          - deprecated.deprecations[0].version == '0.2.0'
+          - deprecated.deprecations[0].collection_name == 'example.hello'
+
+    # ------------------------------------------------------------- failures
+    - name: An unsupported parameter fails the task
+      hello:
+        name: World
+        bogus: 1
+      register: unsupported
+      ignore_errors: true
+
+    - name: Unsupported parameter result
+      assert:
+        that:
+          - unsupported is failed
+          - unsupported.unsupported_parameters == ['bogus']
+          - "'Unsupported parameters' in unsupported.msg"
+          # a parsed result, not a module crash
+          - "'MODULE FAILURE' not in unsupported.msg"
+
+    - name: A missing required parameter fails the task
+      hello: {}
+      register: missing
+      ignore_errors: true
+
+    - name: Missing parameter result
+      assert:
+        that:
+          - missing is failed
+          - "'name' in missing.msg"
+          - "'MODULE FAILURE' not in missing.msg"
+
+    # ------------------------------------ the process contract, without ansible
+    - name: Exit code 0 and a single line of JSON on success
+      command:
+        argv:
+          - "{{ module_binary }}"
+          - '{"name": "World"}'
+      register: direct_ok
+
+    - name: Exit code 1 on failure
+      command:
+        argv:
+          - "{{ module_binary }}"
+          - '{"name": "World", "bogus": 1}'
+      register: direct_fail
+      failed_when: direct_fail.rc != 1
+
+    - name: Process contract
+      vars:
+        ok_payload: "{{ direct_ok.stdout | from_json }}"
+        fail_payload: "{{ direct_fail.stdout | from_json }}"
+      assert:
+        that:
+          - direct_ok.rc == 0
+          - direct_ok.stdout_lines | length == 1
+          - direct_ok.stderr == ''
+          - ok_payload.message == 'Hello, World'
+          - direct_fail.rc == 1
+          - direct_fail.stdout_lines | length == 1
+          - fail_payload.failed
+          - fail_payload.unsupported_parameters == ['bogus']
+
+    - name: Arguments can come from a file path, as the controller sends them
+      copy:
+        content: '{"name": "File"}'
+        dest: /tmp/ansible_utils_args.json
+        mode: '0640'
+
+    - name: Read arguments from a file
+      command:
+        argv:
+          - "{{ module_binary }}"
+          - /tmp/ansible_utils_args.json
+      register: from_file
+
+    - name: Read arguments from stdin
+      shell: "printf '%s' '{\"name\": \"Stdin\"}' | {{ module_binary }}"
+      register: from_stdin
+
+    - name: Both input styles work
+      vars:
+        file_payload: "{{ from_file.stdout | from_json }}"
+        stdin_payload: "{{ from_stdin.stdout | from_json }}"
+      assert:
+        that:
+          - file_payload.message == 'Hello, File'
+          - stdin_payload.message == 'Hello, Stdin'
+
+    - name: Debug output goes to stderr, never to the result
+      command:
+        argv:
+          - "{{ module_binary }}"
+          - '{"name": "World", "_ansible_debug": true, "_ansible_module_name": "hello"}'
+      register: debugged
+
+    - name: Debug discipline
+      assert:
+        that:
+          - "'[DEBUG] hello' in debugged.stderr"
+          - "'[DEBUG]' not in debugged.stdout"
+          - debugged.stdout_lines | length == 1

@@ -1,0 +1,6 @@
+target/
+.git/
+.gitignore
+src/config/
+src/cli/
+tests/ansible/run.sh

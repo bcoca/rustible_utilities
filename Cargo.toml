@@ -1,21 +1,16 @@
 [package]
 name = "ansible_utils"
 version = "0.1.0"
-revision = "2025"
+edition = "2021"
+rust-version = "1.83"
 authors = ["Brian Coca <devnull@spamhere.com>"]
+description = "Utilities for writing Ansible modules in Rust"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/bcoca/rustible_utilities"
+readme = "README.md"
+keywords = ["ansible", "module", "automation"]
+categories = ["development-tools"]
 
 [dependencies]
-serde = {version = "1.0", features = ["derive"]}
-serde_derive = "1.0"
+serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-
-[dependencies.module_utils]
-path = "src/module_utils"
-
-#[dependencies.config]
-#path = "src/config"
-
-
-[workspace]
-# // members = ["src/config"]
-members = ["src/module_utils"]
